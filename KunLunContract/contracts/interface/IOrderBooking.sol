@@ -5,7 +5,7 @@ import {LibOrder, OrderKey,Price} from "../lib/LibOrder.sol";
 
 interface IOrderBooking {
     //maker place orders
-    function makerOrders(LibOrder.Order[] calldata orders) external payable returns(OrderKey[] memory orderKeys);
+    function makeOrders(LibOrder.Order[] calldata orders) external payable returns(OrderKey[] memory orderKeys);
     //taker cancel orders
     function cancelOrders(OrderKey[] calldata orderKeys) external returns(bool[] memory success);
     //edit exist order

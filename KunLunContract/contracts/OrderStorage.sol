@@ -3,7 +3,7 @@ pragma solidity ^0.8.0;
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {IOrderStorage} from "./interface/IOrderStorage.sol";
 import {RedBlackTreeLibrary,Price} from "./lib/RedBlackTreeLibrary.sol";
-import {LibOrder,OrderKey} from "./lib/LibOrder.sol";
+// import {LibOrder,OrderKey} from "./lib/LibOrder.sol";
 
 contract OrderStorage is Initializable,IOrderStorage{
     //订单资产映射
@@ -18,7 +18,7 @@ contract OrderStorage is Initializable,IOrderStorage{
     }
 
     function __OrderStorage_init_unchained()internal onlyInitializing{
-        
+
     }
     //获取某个NFT产品 指定侧最优价
     function getBestPrice(address collection,LibOrder.Side side) public view returns(Price price) {
@@ -71,7 +71,8 @@ contract OrderStorage is Initializable,IOrderStorage{
             sideOrderQueue.tail=orderKey;//调整队列最后一个订单key
         }
     }
-    //移除订单
+
+    //移除订单--这个如果改成双向链表？如果编辑频繁会更有利
     function _removeOrder(LibOrder.Order memory order)  internal returns(OrderKey orderKey){
         //当前价位队列
         LibOrder.OrderQueue storage priceOrderQueue=orderQueues[order.nft.collection][order.side][order.price];
@@ -86,7 +87,7 @@ contract OrderStorage is Initializable,IOrderStorage{
                 if(OrderKey.unwrap(priceOrderQueue.head)==OrderKey.unwrap(orderKey)){
                     priceOrderQueue.head=dbOrder.next;
                 }else{
-                   orders[prevOrderKey].next = dbOrder.next; 
+                   orders[prevOrderKey].next = dbOrder.next;
                 }
                 if(OrderKey.unwrap(priceOrderQueue.tail)==OrderKey.unwrap(orderKey)){
                     priceOrderQueue.tail=prevOrderKey;
@@ -114,7 +115,7 @@ contract OrderStorage is Initializable,IOrderStorage{
         }
     }
 
-    //获取订单
+    //获取订单列表-
     function getOrder(address collection,uint256 tokenId,LibOrder.Side side,uint256 count,Price price,OrderKey firstOrderKey) external view returns(LibOrder.Order[] memory resultOrders, OrderKey nextOrderKey) {
         resultOrders = new LibOrder.Order[](count);
         if(RedBlackTreeLibrary.isEmpty(price)){
@@ -129,8 +130,67 @@ contract OrderStorage is Initializable,IOrderStorage{
             LibOrder.OrderQueue memory orderQueue=orderQueues[collection][side][price];
             OrderKey orderKey = orderQueue.head;
             if (LibOrder.isNotSentinel(firstOrderKey)) {
-                    
+                while (
+                    LibOrder.isNotSentinel(orderKey) &&
+                    OrderKey.unwrap(orderKey) != OrderKey.unwrap(firstOrderKey)
+                ) {
+                    LibOrder.DBOrder memory order = orders[orderKey];
+                    orderKey = order.next;
+                }
+                firstOrderKey = LibOrder.ORDER_KEY_SENTINEL;
             }
+            while (LibOrder.isNotSentinel(orderKey) && i < count) {
+                LibOrder.DBOrder memory dbOrder = orders[orderKey];
+                orderKey = dbOrder.next;
+                //过期订单过滤掉
+                if (
+                    (dbOrder.order.expiry != 0 &&
+                        dbOrder.order.expiry < block.timestamp)
+                ) {
+                    continue;
+                }
+              
+                if (
+                    (dbOrder.order.side == LibOrder.Side.Bid) &&
+                        (tokenId != dbOrder.order.nft.tokenId)
+                ) {
+                        continue;
+                }
+        
+                resultOrders[i] = dbOrder.order;
+                nextOrderKey = dbOrder.next;
+                unchecked {
+                    i=i+1;
+                }
+            }
+            price = getNextBestPrice(collection, side, price);
         }
     }
+    //最佳订单
+    function getBestOrder(address collection,uint256 tokenId,LibOrder.Side side) external view returns(LibOrder.Order memory orderResult) {
+        Price bestPrice =getBestPrice(collection, side);
+        while(RedBlackTreeLibrary.isNotEmpty(bestPrice)){
+            LibOrder.OrderQueue orderQueue=orderQueues[collection][side][bestPrice];
+            OrderKey bestStartOrderKey=orderQueue.head;
+            //担心有过期或者其他情况，所以还是需要循环看看
+            while(LibOrder.isNotSentinel(bestStartOrderKey)){
+                LibOrder.DBOrder memory dbOrder=orders[bestStartOrderKey];
+                if(dbOrder.order.nft.tokenId!=tokenId){
+                    bestStartOrderKey=dbOrder.next;
+                    continue;
+                }
+                if(dbOrder.order.expire==0 || dbOrder.order.expire>block.timestamp){
+                    orderResult= dbOrder.order;
+                    break;
+                }
+                bestStartOrderKey=dbOrder.next;
+            }
+            if(Price.unwrap(orderResult.price)>0){
+                break;
+            }
+            //没找到，继续找下一个最佳价位
+            bestPrice=getNextBestPrice(collection, side, bestPrice);
+        }
+    }
+    uint256[50] private __gap;
 }
